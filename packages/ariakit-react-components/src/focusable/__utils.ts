@@ -1,6 +1,33 @@
 import { getActiveElement, hasFocus } from "@ariakit/utils";
 import type { AnyFunction } from "@ariakit/utils";
 
+type RestoredFocusCallback = (callback: () => void) => void;
+const restoredFocusCallbacks = new WeakMap<Event, RestoredFocusCallback>();
+
+// A focus-on-hide operation can dispatch a focus event whose focus-visible
+// callback runs on the next frame. Keep the guard associated with that exact
+// event, rather than with all opens that happen in a time window.
+export function markRestoredFocus(
+  element: HTMLElement,
+  callback: RestoredFocusCallback,
+) {
+  const onFocusIn = (event: FocusEvent) => {
+    if (event.target !== element) return;
+    restoredFocusCallbacks.set(event, callback);
+  };
+  element.addEventListener("focusin", onFocusIn, { capture: true, once: true });
+  queueMicrotask(() => element.removeEventListener("focusin", onFocusIn, true));
+}
+
+export function runFocusCallback(event: Event, callback: () => void) {
+  const restoredFocus = restoredFocusCallbacks.get(event);
+  if (restoredFocus) {
+    restoredFocus(callback);
+  } else {
+    callback();
+  }
+}
+
 export const accessibleWhenDisabledSymbol = Symbol("accessibleWhenDisabled");
 
 interface AccessibleWhenDisabledProps {

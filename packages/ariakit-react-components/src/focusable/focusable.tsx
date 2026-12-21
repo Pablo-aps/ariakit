@@ -34,6 +34,7 @@ import {
   accessibleWhenDisabledSymbol,
   hasTreeFocus,
   isCompositeMoveKey,
+  runFocusCallback,
   trulyDisabledAttribute,
 } from "./__utils.ts";
 import { FocusableContext } from "./focusable-context.tsx";
@@ -330,7 +331,9 @@ export const useFocusable = createHook<TagName, FocusableOptions>(
       // autofill and immediately moves focus to the next field. That's why we
       // need to check if the current element is still focused.
       if (!hasTreeFocus(element)) return;
-      onFocusVisible?.(event);
+      if (onFocusVisible) {
+        runFocusCallback(event.nativeEvent, () => onFocusVisible(event));
+      }
       if (event.defaultPrevented) return;
       // Make sure data-focus-visible is applied visually at the same time as
       // other data attributes like data-active-item. See
@@ -392,6 +395,11 @@ export const useFocusable = createHook<TagName, FocusableOptions>(
       } else {
         setFocusVisible(false);
       }
+    });
+
+    const onFocusProp = props.onFocus;
+    const onFocus = useEvent((event: FocusEvent<HTMLType>) => {
+      runFocusCallback(event.nativeEvent, () => onFocusProp?.(event));
     });
 
     const onBlurProp = props.onBlur;
@@ -507,6 +515,7 @@ export const useFocusable = createHook<TagName, FocusableOptions>(
       onMouseDownCapture,
       onKeyDownCapture,
       onFocusCapture,
+      onFocus: onFocusProp && onFocus,
       onBlur,
     };
 

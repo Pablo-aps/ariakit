@@ -37,7 +37,10 @@ import {
 } from "react";
 import { createDialogComponent } from "../dialog/dialog.tsx";
 import { useEscapeClose } from "../dialog/utils/__use-escape-close.ts";
-import { getTreeActiveElement } from "../focusable/__utils.ts";
+import {
+  getTreeActiveElement,
+  markRestoredFocus,
+} from "../focusable/__utils.ts";
 import type { PopoverOptions } from "../popover/popover.tsx";
 import { usePopover } from "../popover/popover.tsx";
 import type { ScrollHoverListener } from "./__scroll-hover.ts";
@@ -677,21 +680,35 @@ export const useHovercard = createHook<TagName, HovercardOptions>(
       (state) => modal || state.autoFocusOnShow,
     );
 
-    // Focus returns to the anchor after the hovercard closes on Escape. An
-    // anchor that shows the hovercard when it becomes focus-visible, such as a
-    // menubar item, opens it again on the next frame, so it hides again if it's
-    // open two frames later.
+    const escapeClosedRef = useRef(false);
+    const onClose = props.onClose;
     const escapeClose = useEscapeClose({
       hideOnEscape,
-      onClose: props.onClose,
-      onEscapeClose() {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            if (!store?.getState().open) return;
-            store.hide();
-          });
-        });
+      onClose(event) {
+        escapeClosedRef.current = false;
+        onClose?.(event);
       },
+      onEscapeClose() {
+        escapeClosedRef.current = true;
+      },
+    });
+
+    const autoFocusOnHide = useBooleanEvent(props.autoFocusOnHide ?? true);
+    const restoreFocus = useEvent((element: HTMLElement | null) => {
+      const allowed = autoFocusOnHide(element);
+      if (!allowed || !element || !escapeClosedRef.current || !store) {
+        return allowed;
+      }
+      escapeClosedRef.current = false;
+      // Some anchors show the popup when they receive focus. Undo only a reopen
+      // caused by restoring focus after Escape, not a controlled state update
+      // or a later user action.
+      markRestoredFocus(element, (callback) => {
+        const wasOpen = store.getState().open;
+        callback();
+        if (!wasOpen && store.getState().open) store.hide();
+      });
+      return true;
     });
 
     props = usePopover({
@@ -702,6 +719,7 @@ export const useHovercard = createHook<TagName, HovercardOptions>(
       hideWhenAnchorHidden,
       ...props,
       portalRef,
+      autoFocusOnHide: props.autoFocusOnHide === false ? false : restoreFocus,
       hideOnEscape: escapeClose.hideOnEscape,
       onClose: escapeClose.onClose,
     });
