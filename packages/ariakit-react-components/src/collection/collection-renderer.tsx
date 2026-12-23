@@ -35,7 +35,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
 import { subscribeScrollIntoView } from "./__scroll-into-view.ts";
 import { useCollectionContext } from "./collection-context.tsx";
 import type {
@@ -201,9 +200,21 @@ const elementObserverOptions: ResizeObserverOptions = { box: "border-box" };
  * Returns the border-box layout size without CSS transforms or integer
  * rounding.
  */
-function getElementSize(element: HTMLElement, horizontal: boolean) {
+function getElementSize(
+  element: HTMLElement,
+  horizontal: boolean,
+  observedSizes?: WeakMap<Element, ResizeObserverSize>,
+) {
   if (!element.getClientRects().length) return 0;
   const style = getWindow(element).getComputedStyle(element);
+  const observedSize = observedSizes?.get(element);
+  if (observedSize) {
+    // The observed border box includes layout rounding. Its axes are logical.
+    const inlineIsHorizontal = style.writingMode === "horizontal-tb";
+    return horizontal === inlineIsHorizontal
+      ? observedSize.inlineSize
+      : observedSize.blockSize;
+  }
   const size = Number.parseFloat(horizontal ? style.width : style.height);
   if (!Number.isFinite(size)) {
     return horizontal ? element.offsetWidth : element.offsetHeight;
@@ -226,6 +237,7 @@ function getItemSize(
   item: Item,
   horizontal: boolean,
   fallbackElement?: HTMLElement | null | false,
+  observedSizes?: WeakMap<Element, ResizeObserverSize>,
 ): number {
   const itemObject = getItemObject(item);
   const prop = horizontal ? "width" : "height";
@@ -253,7 +265,8 @@ function getItemSize(
       return initialSize + itemObject.itemSize * items.length;
     }
     const totalSize = items.reduce<number>(
-      (sum, item) => sum + getItemSize(item, horizontal),
+      (sum, item) =>
+        sum + getItemSize(item, horizontal, undefined, observedSizes),
       initialSize,
     );
     if (totalSize !== initialSize) return totalSize;
@@ -261,13 +274,14 @@ function getItemSize(
   const element =
     fallbackElement !== false ? itemObject.element || fallbackElement : null;
   if (element?.isConnected) {
-    return getElementSize(element, horizontal);
+    return getElementSize(element, horizontal, observedSizes);
   }
   // The nested items run along the cross axis, so the item's extent along the
   // measured axis is the largest child extent rather than the sum.
   if (items?.length && !hasSameOrientation) {
     const maxSize = items.reduce<number>(
-      (max, item) => Math.max(max, getItemSize(item, horizontal)),
+      (max, item) =>
+        Math.max(max, getItemSize(item, horizontal, undefined, observedSizes)),
       0,
     );
     if (maxSize) return maxSize;
@@ -606,6 +620,7 @@ function getData<T extends Item>(props: {
   gap: number;
   horizontal: boolean;
   elements: Map<string, HTMLElement>;
+  observedSizes: WeakMap<Element, ResizeObserverSize>;
   paddingStart: number;
   estimatedItemSize: number;
 }) {
@@ -626,6 +641,7 @@ function getData<T extends Item>(props: {
       item,
       props.horizontal,
       props.elements.get(itemId),
+      props.observedSizes,
     );
     if (!size) {
       // Reuse the measured size of an item that has no element now. The
@@ -726,6 +742,10 @@ export function useCollectionRenderer<T extends Item = any>({
   const horizontal = orientation === "horizontal";
   const elements = useMemo(() => new Map<string, HTMLElement>(), []);
   const elementIds = useMemo(() => new WeakMap<HTMLElement, string>(), []);
+  const observedSizes = useMemo(
+    () => new WeakMap<Element, ResizeObserverSize>(),
+    [],
+  );
   const [elementsUpdated, updateElements] = useForceUpdate();
   const computeData = useCallback(
     (currentData: Data, currentBaseId: string, currentItems: Items<T>) => {
@@ -735,12 +755,13 @@ export function useCollectionRenderer<T extends Item = any>({
         data: currentData,
         gap,
         elements,
+        observedSizes,
         horizontal,
         paddingStart,
         estimatedItemSize,
       });
     },
-    [gap, elements, horizontal, paddingStart, estimatedItemSize],
+    [gap, elements, observedSizes, horizontal, paddingStart, estimatedItemSize],
   );
 
   const [defaultVisibleIndices, setVisibleIndices] = useState<number[]>(() => {
@@ -1258,10 +1279,18 @@ export function useCollectionRenderer<T extends Item = any>({
 
   const elementObserver = useMemo(() => {
     if (typeof ResizeObserver !== "function") return;
-    return new ResizeObserver(() => {
-      flushSync(updateElements);
+    return new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const size = entry.borderBoxSize?.[0];
+        // This cache is an imperative DOM registry, like elements.
+        // oxlint-disable-next-line react/immutability
+        if (size) observedSizes.set(entry.target, size);
+        else observedSizes.delete(entry.target);
+      }
+      // A synchronous update here can trigger another ResizeObserver delivery.
+      updateElements();
     });
-  }, [updateElements]);
+  }, [updateElements, observedSizes]);
 
   // Disconnect the observer when the renderer unmounts so it doesn't retain the
   // measured item nodes or keep firing resize callbacks. Re-observe the tracked
@@ -1272,8 +1301,11 @@ export function useCollectionRenderer<T extends Item = any>({
     for (const element of elements.values()) {
       elementObserver?.observe(element, elementObserverOptions);
     }
-    return () => elementObserver?.disconnect();
-  }, [elementObserver, elements]);
+    return () => {
+      elementObserver?.disconnect();
+      for (const element of elements.values()) observedSizes.delete(element);
+    };
+  }, [elementObserver, elements, observedSizes]);
 
   const itemRef = useCallback<RefCallback<HTMLElement>>(
     (element) => {
@@ -1289,6 +1321,8 @@ export function useCollectionRenderer<T extends Item = any>({
       // node so its detached element isn't retained.
       if (prevElement) {
         elementObserver?.unobserve(prevElement);
+        // oxlint-disable-next-line react/immutability
+        observedSizes.delete(prevElement);
       }
       // A node that is reused for another item, such as when the key is the
       // index, gives up its previous id. Otherwise, the next node that gets
@@ -1306,7 +1340,14 @@ export function useCollectionRenderer<T extends Item = any>({
       elementIds.set(element, id);
       elementObserver?.observe(element, elementObserverOptions);
     },
-    [itemSize, elements, elementIds, updateElements, elementObserver],
+    [
+      itemSize,
+      elements,
+      elementIds,
+      updateElements,
+      elementObserver,
+      observedSizes,
+    ],
   );
 
   const getItemProps = useCallback(
@@ -1368,11 +1409,13 @@ export function useCollectionRenderer<T extends Item = any>({
     for (const [id, element] of elements) {
       if (renderedIds.has(id)) continue;
       elementObserver?.unobserve(element);
+      // oxlint-disable-next-line react/immutability
+      observedSizes.delete(element);
       // Item cleanup mutates the same imperative DOM registry after commit.
       // oxlint-disable-next-line react/immutability
       elements.delete(id);
     }
-  }, [itemsProps, itemSize, elements, elementObserver]);
+  }, [itemsProps, itemSize, elements, elementObserver, observedSizes]);
 
   // The renderer also renders to register and measure elements, which often
   // changes no item. Reuse the elements then, so React can skip the items.
