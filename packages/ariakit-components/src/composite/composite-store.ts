@@ -348,12 +348,35 @@ export function createCompositeStore<
     ),
   );
 
-  // Select the first enabled item when activeId is unset.
+  // Select the first enabled item when activeId is unset, or keep the same
+  // rendered element active when its ID changes.
   setup(composite, () =>
-    sync(composite, ["renderedItems", "activeId"], (state) => {
+    sync(composite, ["renderedItems", "activeId"], (state, prevState) => {
       composite.setState("activeId", (activeId) => {
-        if (activeId !== undefined) return activeId;
-        return findFirstEnabledItem(state.renderedItems)?.id;
+        if (activeId === undefined) {
+          return findFirstEnabledItem(state.renderedItems)?.id;
+        }
+        if (
+          activeId === null ||
+          state.renderedItems === prevState.renderedItems
+        ) {
+          return activeId;
+        }
+        // An unrendered item can remain in the collection while virtualizing.
+        if (
+          collection.item(activeId) ||
+          state.renderedItems.some((item) => item.id === activeId)
+        ) {
+          return activeId;
+        }
+        const element = prevState.renderedItems.find(
+          (item) => item.id === activeId,
+        )?.element;
+        if (!element) return activeId;
+        return (
+          state.renderedItems.find((item) => item.element === element)?.id ??
+          activeId
+        );
       });
     }),
   );

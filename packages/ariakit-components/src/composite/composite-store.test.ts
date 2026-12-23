@@ -23,6 +23,65 @@ test("moves through enabled items in one-dimensional composites", () => {
   expect(store.previous({ activeId: "one" })).toBeUndefined();
 });
 
+test("keeps the active element when its registration ID changes", async () => {
+  const parent = document.createElement("div");
+  const one = parent.appendChild(document.createElement("button"));
+  const two = parent.appendChild(document.createElement("button"));
+  const three = parent.appendChild(document.createElement("button"));
+  const store = createCompositeStore({ defaultActiveId: "two" });
+  const stop = init(store);
+  try {
+    const unregisterOne = store.renderItem({ id: "one", element: one });
+    const unregisterTwo = store.renderItem({ id: "two", element: two });
+    store.renderItem({ id: "three", element: three });
+    await expect.poll(() => store.getState().renderedItems).toHaveLength(3);
+
+    unregisterTwo();
+    const unregisterRenamed = store.renderItem({ id: "renamed", element: two });
+    await expect.poll(() => store.getState().activeId).toBe("renamed");
+    expect(store.next()).toBe("three");
+
+    unregisterOne();
+    store.renderItem({ id: "first", element: one });
+    await expect
+      .poll(() => store.getState().renderedItems.map((item) => item.id))
+      .toEqual(["first", "renamed", "three"]);
+    expect(store.getState().activeId).toBe("renamed");
+
+    // Removing the active element altogether is not an ID change.
+    unregisterRenamed();
+    two.remove();
+    const replacement = parent.appendChild(document.createElement("button"));
+    store.renderItem({ id: "replacement", element: replacement });
+    await expect
+      .poll(() => store.getState().renderedItems.map((item) => item.id))
+      .toEqual(["first", "three", "replacement"]);
+    expect(store.getState().activeId).toBe("renamed");
+  } finally {
+    stop();
+  }
+});
+
+test("keeps an active ID that remains in the collection when its element is reused", async () => {
+  const element = document.createElement("button");
+  const store = createCompositeStore<CompositeStoreItem>({
+    defaultItems: [{ id: "one" }, { id: "two" }],
+    defaultActiveId: "one",
+  });
+  const stop = init(store);
+  try {
+    const unregister = store.renderItem({ id: "one", element });
+    await expect.poll(() => store.getState().renderedItems[0]?.id).toBe("one");
+    unregister();
+    store.renderItem({ id: "two", element });
+    await expect.poll(() => store.getState().renderedItems[0]?.id).toBe("two");
+    expect(store.item("one")).toBeTruthy();
+    expect(store.getState().activeId).toBe("one");
+  } finally {
+    stop();
+  }
+});
+
 test("finds the last enabled item", () => {
   const store = createComposite([
     { id: "" },
