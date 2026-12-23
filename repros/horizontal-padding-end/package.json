@@ -1,0 +1,17 @@
+{
+  "name": "ariakit-horizontal-padding-end-repro",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "esbuild app.tsx --bundle --jsx=automatic --outfile=app.js --servedir=. --serve=127.0.0.1:8000",
+    "build": "esbuild app.tsx --bundle --jsx=automatic --outfile=app.js"
+  },
+  "dependencies": {
+    "@ariakit/react-components": "0.7.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.0"
+  }
+}
