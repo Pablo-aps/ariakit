@@ -15,3 +15,19 @@ export default function OrderMenu() {
     </ak.MenuProvider>
   );
 }
+
+export function OrderMenubar() {
+  return (
+    <ak.MenubarProvider>
+      <ak.Menubar>
+        <OrderMenu />
+        <ak.MenuProvider>
+          <ak.MenuButton>Other actions</ak.MenuButton>
+          <ak.Menu>
+            <ak.MenuItem>Other action</ak.MenuItem>
+          </ak.Menu>
+        </ak.MenuProvider>
+      </ak.Menubar>
+    </ak.MenubarProvider>
+  );
+}

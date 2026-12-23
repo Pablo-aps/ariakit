@@ -4,7 +4,7 @@ import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import OrderMenu from "./index.react.tsx";
+import OrderMenu, { OrderMenubar } from "./index.react.tsx";
 
 function renderPage(Page: ComponentType) {
   return createElement(Suspense, null, createElement(Page));
@@ -48,5 +48,41 @@ for (const key of ["Enter", "ArrowDown"]) {
     await expect
       .element(server.getByRole("menuitem", { name: "Send invoice" }))
       .toHaveFocus();
+  });
+}
+
+// A replayed focus event can also arrive on a menu button inside a menubar.
+for (const key of ["Enter", "ArrowDown"]) {
+  test(`focuses the first item when ${key} hydrates a menubar button`, async () => {
+    const consoleError = vi.spyOn(console, "error");
+    consoleError.mockImplementation(() => {});
+    const container = document.createElement("div");
+    container.id = "server";
+    container.innerHTML = renderToString(renderPage(OrderMenubar));
+    consoleError.mockRestore();
+    document.body.append(container);
+    onTestFinished(() => container.remove());
+
+    const code = Promise.withResolvers<{ default: ComponentType }>();
+    const loadCode = vi.fn(() => code.promise);
+    const root = hydrateRoot(container, renderPage(lazy(loadCode)));
+    onTestFinished(() => root.unmount());
+    await expect.poll(() => loadCode).toHaveBeenCalled();
+
+    const server = page.getByCss("#server");
+    const button = server.getByText("Order actions", { exact: true });
+    const item = server.getByRole("menuitem", { name: "Send invoice" });
+    button.element().focus();
+    window.addEventListener(
+      "keydown",
+      () => code.resolve({ default: OrderMenubar }),
+      { capture: true, once: true },
+    );
+    await userEvent.keyboard(`{${key}}`);
+    await expect.element(item).toHaveFocus();
+    button.element().focus();
+    await expect.element(button).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(item).toHaveFocus();
   });
 }
